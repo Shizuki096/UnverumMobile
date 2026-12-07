@@ -20,7 +20,7 @@ jobs:
 
       - name: Extrair projeto
         run: |
-          unzip -q UnverumMobile-Source-v0.1.2-Fix-Kotlin.zip -d .
+          unzip -q UnverumMobile-Source-v2.0.0.zip -d .
           test -f UnverumMobile/app/build.gradle.kts
 
       - name: Compilar APK
