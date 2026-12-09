@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build FArchiveZ 4.0
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -18,17 +19,18 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extrair projeto
+      - name: Extract FArchiveZ source
         run: |
-          unzip -q UnverumMobile-Source-v3.4.0-fixed.zip -d .
+          unzip -q FArchiveZ-4.0.0-source.zip -d .
           test -f UnverumMobile/app/build.gradle.kts
 
-      - name: Compilar APK
+      - name: Build APK
         working-directory: UnverumMobile
         run: gradle assembleDebug
 
-      - name: Salvar APK
+      - name: Upload FArchiveZ APK
         uses: actions/upload-artifact@v4
         with:
-          name: UnverumMobile-debug-apk
+          name: FArchiveZ-v4.0.0-debug-apk
           path: UnverumMobile/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
