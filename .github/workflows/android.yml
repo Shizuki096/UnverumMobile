@@ -30,7 +30,7 @@ jobs:
 
       - name: Extract FArchiveZ source package
         run: |
-          if [ -f FArchiveZ-4.0.0-source.zip ]; then
+          if [ -f FArchiveZ-4.0.1-source.zip ]; then
             unzip -q -o FArchiveZ-4.0.0-source.zip -d .
           fi
           if [ -d UnverumMobile ]; then
