@@ -1,4 +1,4 @@
-name: Build FArchiveZ 4.0
+name: Build FArchiveZ
 
 on:
   workflow_dispatch:
@@ -6,57 +6,87 @@ on:
 permissions:
   contents: read
 
-env:
-  JAVA_VERSION: '17'
-  GRADLE_VERSION: '8.9'
-
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: '17'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Extract FArchiveZ source package
+      - name: Find and extract source
+        shell: bash
         run: |
-          if [ -f FArchiveZ-4.0.1-source.zip ]; then
-            unzip -q -o FArchiveZ-4.0.0-source.zip -d .
-          fi
-          if [ -d UnverumMobile ]; then
-            echo "PROJECT_DIR=UnverumMobile" >> "$GITHUB_ENV"
-          elif [ -f app/build.gradle.kts ]; then
-            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-          else
-            echo "Não encontrei o projeto Android. Coloque FArchiveZ-4.0.0-source.zip na raiz do repositório." >&2
+          set -e
+
+          SOURCE_ZIP=$(find . -type f \
+            -name 'FArchiveZ-4.0.0-source*.zip' \
+            -print -quit)
+
+          if [ -z "$SOURCE_ZIP" ]; then
+            echo "::error::Source ZIP not found."
             exit 1
           fi
 
-      - name: Build debug APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug --no-daemon
+          echo "ZIP encontrado: $SOURCE_ZIP"
 
-      - name: Package APK and source
+          mkdir -p extracted
+          unzip -q "$SOURCE_ZIP" -d extracted
+
+          APP_GRADLE=$(find extracted -type f \
+            -path '*/app/build.gradle.kts' \
+            -print -quit)
+
+          if [ -z "$APP_GRADLE" ]; then
+            echo "::error::app/build.gradle.kts não encontrado."
+            find extracted -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$(dirname "$APP_GRADLE")")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Projeto encontrado em: $PROJECT_DIR"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
+
+      - name: Build FArchiveZ
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --stacktrace
+
+      - name: Prepare APK package
         run: |
           mkdir -p delivery
-          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" delivery/FArchiveZ-v4.0.1-debug.apk
-          if [ -f FArchiveZ-4.0.0-source.zip ]; then cp FArchiveZ-4.0.0-source.zip delivery/; fi
-          cd delivery && zip -q -r ../FArchiveZ-v4.0.1-delivery.zip .
 
-      - name: Upload FArchiveZ APK and ZIP
+          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" \
+            delivery/FArchiveZ-4.0.0.apk
+
+          cd delivery
+          zip -q FArchiveZ-4.0.0-APK.zip FArchiveZ-4.0.0.apk
+
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FArchiveZ-v4.0.1-APK-and-ZIP
-          path: |
-            delivery/FArchiveZ-v4.0.1-debug.apk
-            FArchiveZ-v4.0.1-delivery.zip
+          name: FArchiveZ-4.0.0-APK-and-ZIP
+          path: delivery/*
           if-no-files-found: error
+          retention-days: 30
