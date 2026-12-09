@@ -1,4 +1,4 @@
-name: Build FArchiveZ
+name: Build FArchiveZ 4.0.1
 
 on:
   workflow_dispatch:
@@ -7,22 +7,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: farchivez-android-build
+  group: farchivez-build
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build FArchiveZ 4.0.1 APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
-    env:
-      JAVA_VERSION: '17'
-      GRADLE_VERSION: '8.9'
-      ANDROID_HOME: /usr/local/lib/android/sdk
-
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v5
 
       - name: Setup Java 17
@@ -36,109 +31,59 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Locate Android SDK
+      - name: Find and extract FArchiveZ 4.0.1
         shell: bash
         run: |
           set -euo pipefail
 
-          if [ ! -d "$ANDROID_HOME" ]; then
-            echo "::error::Android SDK não encontrado em $ANDROID_HOME"
-            exit 1
-          fi
-
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager -print -quit)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager não encontrado."
-            exit 1
-          fi
-
-          echo "SDK encontrado: $ANDROID_HOME"
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-      - name: Accept Android licenses
-        shell: bash
-        run: |
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-
-      - name: Install Android SDK components
-        shell: bash
-        run: |
-          "$SDKMANAGER" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-      - name: Find and extract FArchiveZ source
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          SOURCE_ZIP=$(find . -maxdepth 1 -type f \
-            -name 'FArchiveZ-4.0.0-source*.zip' \
+          ZIP=$(find . -maxdepth 1 -type f \
+            -name 'FArchiveZ-4.0.1-source*.zip' \
             -print -quit)
 
-          if [ -z "$SOURCE_ZIP" ]; then
-            echo "::error::ZIP do FArchiveZ não encontrado na raiz."
+          if [ -z "$ZIP" ]; then
+            echo "::error::FArchiveZ 4.0.1 source ZIP não encontrado."
             ls -la
             exit 1
           fi
 
-          echo "Arquivo encontrado: $SOURCE_ZIP"
+          echo "Arquivo encontrado: $ZIP"
 
-          mkdir -p "$RUNNER_TEMP/farchivez-source"
-          unzip -q "$SOURCE_ZIP" \
-            -d "$RUNNER_TEMP/farchivez-source"
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
 
-          SETTINGS_FILE=$(find "$RUNNER_TEMP/farchivez-source" \
-            -type f -name settings.gradle.kts \
+          GRADLE_FILE=$(find extracted -type f \
+            -path '*/app/build.gradle.kts' \
             -print -quit)
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "::error::settings.gradle.kts não encontrado."
-            find "$RUNNER_TEMP/farchivez-source" -maxdepth 5 -type f
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "::error::Projeto Android não encontrado."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          PROJECT_DIR=$(dirname "$(dirname "$GRADLE_FILE")")
 
-          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "::error::app/build.gradle.kts não encontrado."
+          VERSION=$(grep 'versionName' "$GRADLE_FILE" | head -1)
+          CODE=$(grep 'versionCode' "$GRADLE_FILE" | head -1)
+
+          echo "$VERSION"
+          echo "$CODE"
+
+          if ! echo "$VERSION" | grep -q '4.0.1'; then
+            echo "::error::O código-fonte não é da versão 4.0.1."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Projeto Android: $PROJECT_DIR"
 
-      - name: Verify project configuration
-        shell: bash
+      - name: Build APK
         run: |
-          set -euo pipefail
-
-          cd "$PROJECT_DIR"
-
-          echo "Gradle principal:"
-          cat build.gradle.kts
-
-          echo "Configuração do aplicativo:"
-          grep -E 'compileSdk|applicationId|minSdk|targetSdk|versionCode|versionName' \
-            app/build.gradle.kts
-
-      - name: Build FArchiveZ Debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
           gradle -p "$PROJECT_DIR" \
             assembleDebug \
             --no-daemon \
             --stacktrace
 
-      - name: Verify generated APK
-        shell: bash
+      - name: Verify APK
         run: |
-          set -euo pipefail
-
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK" ]; then
@@ -147,23 +92,17 @@ jobs:
           fi
 
           mkdir -p delivery
-          cp "$APK" delivery/FArchiveZ-debug.apk
+          cp "$APK" delivery/FArchiveZ-4.0.1.apk
 
-          ls -lh delivery/FArchiveZ-debug.apk
-
-      - name: Create APK ZIP package
-        shell: bash
+      - name: Create ZIP
         run: |
-          set -euo pipefail
-
           cd delivery
-          zip -q FArchiveZ-APK.zip FArchiveZ-debug.apk
+          zip -q FArchiveZ-4.0.1-APK.zip FArchiveZ-4.0.1.apk
 
-      - name: Upload APK and ZIP
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FArchiveZ-APK-and-ZIP
+          name: FArchiveZ-4.0.1-APK-and-ZIP
           path: delivery/*
           if-no-files-found: error
-          compression-level: 0
           retention-days: 30
