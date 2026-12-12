@@ -82,16 +82,33 @@ jobs:
 
       - name: Create Android emulator
         shell: bash
+        timeout-minutes: 10
         run: |
           echo "no" | avdmanager create avd -n farchivez-test -k "system-images;android-35;google_apis;x86_64" --device "pixel_2"
-          emulator -avd farchivez-test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > /tmp/farchivez-emulator.log 2>&1 &
-          adb wait-for-device
+          EMULATOR_LOG="$RUNNER_TEMP/farchivez-emulator.log"
+          emulator -avd farchivez-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
+          EMULATOR_PID=$!
+          if ! timeout 180s adb wait-for-device; then
+            cat "$EMULATOR_LOG"
+            echo "Emulador não ficou disponível via adb no prazo esperado." >&2
+            exit 1
+          fi
+          BOOTED=""
           for i in $(seq 1 60); do
-            BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat "$EMULATOR_LOG"
+              echo "Processo do emulador encerrou antes da inicialização." >&2
+              exit 1
+            fi
+            BOOTED="$(timeout 10s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [ "$BOOTED" = "1" ]; then break; fi
             sleep 5
           done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          if [ "$BOOTED" != "1" ]; then
+            cat "$EMULATOR_LOG"
+            echo "Android não concluiu o boot no prazo esperado." >&2
+            exit 1
+          fi
           adb shell input keyevent 82 || true
 
       - name: Test APK installation on Android emulator
