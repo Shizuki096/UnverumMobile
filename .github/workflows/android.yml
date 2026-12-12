@@ -86,7 +86,9 @@ jobs:
         run: |
           echo "no" | avdmanager create avd -n farchivez-test -k "system-images;android-35;google_apis;x86_64" --device "pixel_2"
           EMULATOR_LOG="$RUNNER_TEMP/farchivez-emulator.log"
-          emulator -avd farchivez-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
+          EMULATOR_BIN="$ANDROID_HOME/emulator/emulator"
+          test -x "$EMULATOR_BIN"
+          "$EMULATOR_BIN" -avd farchivez-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
           EMULATOR_PID=$!
           if ! timeout 180s adb wait-for-device; then
             cat "$EMULATOR_LOG"
