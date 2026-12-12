@@ -19,18 +19,19 @@ env:
 jobs:
   build-and-install-test:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android SDK components
         run: |
@@ -40,7 +41,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: ${{ env.GRADLE_VERSION }}
+          gradle-version: '8.9'
 
       - name: Extract source package
         shell: bash
@@ -57,14 +58,10 @@ jobs:
         run: |
           APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          echo "===== APK metadata ====="
           ls -lh "$APK"
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/aapt" dump badging "$APK" | head -n 20
-          echo "===== ZIP integrity ====="
           unzip -t "$APK" | tail -n 2
-          echo "===== ZIP alignment ====="
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/zipalign" -c -v 4 "$APK"
-          echo "===== APK signature ====="
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Create Android emulator
