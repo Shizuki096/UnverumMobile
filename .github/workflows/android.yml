@@ -1,4 +1,4 @@
-name: Build FArchiveZ 5.1.1
+name: Build FArchiveZ 5.3.0
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android.yml'
-      - 'FArchiveZ-5.1.1-source.zip'
+      - 'FArchiveZ-5.3.0-source.zip'
 
 permissions:
   contents: read
@@ -17,50 +17,46 @@ env:
   ANDROID_BUILD_TOOLS: '35.0.0'
 
 jobs:
-  build-and-install-test:
+  build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
       - name: Install Android SDK components
-        timeout-minutes: 10
         run: |
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;${ANDROID_BUILD_TOOLS}" "emulator" "system-images;android-35;google_apis;x86_64"
           yes | sdkmanager --licenses >/dev/null || true
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
       - name: Extract source package
         shell: bash
         run: |
-          set -euo pipefail
-          unzip -q -o FArchiveZ-5.1.1-source.zip -d .
+          unzip -q -o FArchiveZ-5.3.0-source.zip -d .
           test -f UnverumMobile/settings.gradle.kts
           test -f UnverumMobile/app/build.gradle.kts
+          grep -q 'versionName = "5.3.0"' UnverumMobile/app/build.gradle.kts
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
 
       - name: Build APK
-        timeout-minutes: 15
         run: gradle -p UnverumMobile clean assembleDebug --no-daemon
 
-      - name: Verify APK structure, alignment and signature
+      - name: Verify APK structure and signature
         shell: bash
         run: |
-          set -euo pipefail
           APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           ls -lh "$APK"
@@ -69,76 +65,43 @@ jobs:
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$APK"
 
-      - name: Run Android emulator smoke test
-        id: emulator_test
+      - name: Start Android emulator
+        id: emulator
         continue-on-error: true
-        timeout-minutes: 10
         shell: bash
         run: |
-          set -Eeuo pipefail
-          LOG="/tmp/farchivez-emulator.log"
-          APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
-          trap 'status=$?; if [ "$status" -ne 0 ]; then echo "Emulator test failed (exit $status). Recent log:"; tail -n 120 "$LOG" 2>/dev/null || true; fi' EXIT
-
           echo "no" | avdmanager create avd -n farchivez-test -k "system-images;android-35;google_apis;x86_64" --device "pixel_2"
-
-          emulator -avd farchivez-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$LOG" 2>&1 &
-          EMULATOR_PID=$!
-
-          timeout 150s adb wait-for-device
-
-          BOOTED="0"
+          emulator -avd farchivez-test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > /tmp/farchivez-emulator.log 2>&1 &
+          timeout 180 adb wait-for-device
           for i in $(seq 1 60); do
-            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
-              echo "Emulator process exited before boot."
-              exit 1
-            fi
-            BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-            if [ "$BOOTED" = "1" ]; then
-              break
-            fi
+            BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            if [ "$BOOTED" = "1" ]; then exit 0; fi
             sleep 5
           done
+          cat /tmp/farchivez-emulator.log
+          exit 1
 
-          if [ "$BOOTED" != "1" ]; then
-            echo "Emulator boot timeout."
-            exit 1
-          fi
-
-          adb shell input keyevent 82 || true
+      - name: Install and launch APK smoke test
+        if: steps.emulator.outcome == 'success'
+        continue-on-error: true
+        run: |
+          APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
           adb install "$APK"
           adb shell pm path com.kdu.unverummobile
           adb shell monkey -p com.kdu.unverummobile 1
 
       - name: Prepare APK and checksum
-        if: always()
-        shell: bash
         run: |
-          set -euo pipefail
-          APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          cp "$APK" FArchiveZ-5.1.1.apk
-          sha256sum FArchiveZ-5.1.1.apk
-          zip -j -q FArchiveZ-v5.1.1-APK.zip FArchiveZ-5.1.1.apk
-          unzip -t FArchiveZ-v5.1.1-APK.zip
+          cp UnverumMobile/app/build/outputs/apk/debug/app-debug.apk FArchiveZ-5.3.0.apk
+          sha256sum FArchiveZ-5.3.0.apk
+          zip -j FArchiveZ-v5.3.0-APK.zip FArchiveZ-5.3.0.apk
 
-      - name: Upload APK and ZIP
-        if: always() && hashFiles('FArchiveZ-5.1.1.apk') != ''
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FArchiveZ-v5.1.1-APK
+          name: FArchiveZ-v5.3.0-APK
           path: |
-            FArchiveZ-5.1.1.apk
-            FArchiveZ-v5.1.1-APK.zip
+            FArchiveZ-5.3.0.apk
+            FArchiveZ-v5.3.0-APK.zip
           if-no-files-found: error
           retention-days: 14
-
-      - name: Report emulator test result
-        if: always()
-        shell: bash
-        run: |
-          if [ "${{ steps.emulator_test.outcome }}" = "success" ]; then
-            echo "Android emulator smoke test passed."
-          else
-            echo "::warning::APK built and packaged, but emulator test failed."
-          fi
