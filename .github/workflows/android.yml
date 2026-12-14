@@ -6,10 +6,14 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android.yml'
-      - 'FArchiveZ-5.4.0-source.zip'
+      - 'FArchiveZ-5.4.0-source*.zip'
 
 permissions:
   contents: read
+
+concurrency:
+  group: farchivez-5-4-0-build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   JAVA_VERSION: '17'
@@ -23,6 +27,41 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Select and validate source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t CANDIDATES < <(find . -maxdepth 1 -type f -name 'FArchiveZ-5.4.0-source*.zip' -printf '%f\n' | sort)
+          if [ "${#CANDIDATES[@]}" -eq 0 ]; then
+            echo 'ERRO: nenhum FArchiveZ-5.4.0-source*.zip encontrado na raiz.' >&2
+            exit 1
+          fi
+
+          echo 'Pacotes de origem encontrados:'
+          printf ' - %s\n' "${CANDIDATES[@]}"
+          FIRST_HASH="$(sha256sum "${CANDIDATES[0]}" | cut -d' ' -f1)"
+          for FILE in "${CANDIDATES[@]}"; do
+            HASH="$(sha256sum "$FILE" | cut -d' ' -f1)"
+            if [ "$HASH" != "$FIRST_HASH" ]; then
+              echo 'ERRO: existem ZIPs com conteúdos diferentes. Mantenha apenas a versão correta.' >&2
+              exit 1
+            fi
+          done
+
+          SOURCE_ZIP='FArchiveZ-5.4.0-source.zip'
+          if [ -f "$SOURCE_ZIP" ]; then
+            SELECTED="$SOURCE_ZIP"
+          else
+            SELECTED="${CANDIDATES[0]}"
+          fi
+          echo "Usando: $SELECTED"
+          unzip -t "$SELECTED" | tail -n 2
+          unzip -q -o "$SELECTED" -d .
+          test -f UnverumMobile/settings.gradle.kts
+          test -f UnverumMobile/app/build.gradle.kts
+          grep -q 'versionName = "5.4.0"' UnverumMobile/app/build.gradle.kts
+          grep -q 'versionCode = 38' UnverumMobile/app/build.gradle.kts
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -38,16 +77,6 @@ jobs:
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;${ANDROID_BUILD_TOOLS}"
           yes | sdkmanager --licenses >/dev/null || true
 
-      - name: Validate and extract source package
-        shell: bash
-        run: |
-          unzip -t FArchiveZ-5.4.0-source.zip | tail -n 2
-          unzip -q -o FArchiveZ-5.4.0-source.zip -d .
-          test -f UnverumMobile/settings.gradle.kts
-          test -f UnverumMobile/app/build.gradle.kts
-          grep -q 'versionName = "5.4.0"' UnverumMobile/app/build.gradle.kts
-          grep -q 'versionCode = 38' UnverumMobile/app/build.gradle.kts
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -59,6 +88,7 @@ jobs:
       - name: Verify APK structure and signature
         shell: bash
         run: |
+          set -euo pipefail
           APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           ls -lh "$APK"
@@ -67,18 +97,13 @@ jobs:
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$APK"
 
-      - name: Prepare APK and checksum
-        run: |
-          cp UnverumMobile/app/build/outputs/apk/debug/app-debug.apk FArchiveZ-5.4.0.apk
-          sha256sum FArchiveZ-5.4.0.apk
-          zip -j FArchiveZ-v5.4.0-APK.zip FArchiveZ-5.4.0.apk
+      - name: Prepare APK
+        run: cp UnverumMobile/app/build/outputs/apk/debug/app-debug.apk FArchiveZ-5.4.0.apk
 
-      - name: Upload APK
+      - name: Upload single APK
         uses: actions/upload-artifact@v6
         with:
           name: FArchiveZ-v5.4.0-APK
-          path: |
-            FArchiveZ-5.4.0.apk
-            FArchiveZ-v5.4.0-APK.zip
+          path: FArchiveZ-5.4.0.apk
           if-no-files-found: error
           retention-days: 14
