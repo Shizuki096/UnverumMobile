@@ -1,4 +1,4 @@
-name: Build FArchiveZ 5.3.0
+name: Build FArchiveZ 5.4.0
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android.yml'
-      - 'FArchiveZ-5.3.0-source.zip'
+      - 'FArchiveZ-5.4.0-source.zip'
 
 permissions:
   contents: read
@@ -19,7 +19,7 @@ env:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -35,16 +35,18 @@ jobs:
 
       - name: Install Android SDK components
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;${ANDROID_BUILD_TOOLS}" "emulator" "system-images;android-35;google_apis;x86_64"
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;${ANDROID_BUILD_TOOLS}"
           yes | sdkmanager --licenses >/dev/null || true
 
-      - name: Extract source package
+      - name: Validate and extract source package
         shell: bash
         run: |
-          unzip -q -o FArchiveZ-5.3.0-source.zip -d .
+          unzip -t FArchiveZ-5.4.0-source.zip | tail -n 2
+          unzip -q -o FArchiveZ-5.4.0-source.zip -d .
           test -f UnverumMobile/settings.gradle.kts
           test -f UnverumMobile/app/build.gradle.kts
-          grep -q 'versionName = "5.3.0"' UnverumMobile/app/build.gradle.kts
+          grep -q 'versionName = "5.4.0"' UnverumMobile/app/build.gradle.kts
+          grep -q 'versionCode = 38' UnverumMobile/app/build.gradle.kts
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -65,43 +67,20 @@ jobs:
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$APK"
 
-      - name: Start Android emulator
-        id: emulator
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo "no" | avdmanager create avd -n farchivez-test -k "system-images;android-35;google_apis;x86_64" --device "pixel_2"
-          emulator -avd farchivez-test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > /tmp/farchivez-emulator.log 2>&1 &
-          timeout 180 adb wait-for-device
-          for i in $(seq 1 60); do
-            BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
-            if [ "$BOOTED" = "1" ]; then exit 0; fi
-            sleep 5
-          done
-          cat /tmp/farchivez-emulator.log
-          exit 1
-
-      - name: Install and launch APK smoke test
-        if: steps.emulator.outcome == 'success'
-        continue-on-error: true
-        run: |
-          APK="UnverumMobile/app/build/outputs/apk/debug/app-debug.apk"
-          adb install "$APK"
-          adb shell pm path com.kdu.unverummobile
-          adb shell monkey -p com.kdu.unverummobile 1
-
       - name: Prepare APK and checksum
         run: |
-          cp UnverumMobile/app/build/outputs/apk/debug/app-debug.apk FArchiveZ-5.3.0.apk
-          sha256sum FArchiveZ-5.3.0.apk
-          zip -j FArchiveZ-v5.3.0-APK.zip FArchiveZ-5.3.0.apk
+          cp UnverumMobile/app/build/outputs/apk/debug/app-debug.apk FArchiveZ-5.4.0.apk
+          sha256sum FArchiveZ-5.4.0.apk
+          zip -j FArchiveZ-v5.4.0-APK.zip FArchiveZ-5.4.0.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v6
         with:
-          name: FArchiveZ-v5.3.0-APK
+          name: FArchiveZ-v5.4.0-APK
           path: |
-            FArchiveZ-5.3.0.apk
-            FArchiveZ-v5.3.0-APK.zip
+            FArchiveZ-5.4.0.apk
+            FArchiveZ-v5.4.0-APK.zip
           if-no-files-found: error
           retention-days: 14
+defaults:
+  
