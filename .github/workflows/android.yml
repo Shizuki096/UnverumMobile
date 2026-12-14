@@ -82,5 +82,3 @@ jobs:
             FArchiveZ-v5.4.0-APK.zip
           if-no-files-found: error
           retention-days: 14
-defaults:
-  
