@@ -28,11 +28,11 @@ jobs:
             --pattern '*.zip' \
             --dir mods
 
-      - name: Instalar ferramenta de leitura de Unreal PAK
+      - 
+      - name: Instalar leitor de Unreal PAK
         run: |
-          cargo install --git https://github.com/trumank/repak \
-            --package repak_cli --locked
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          cargo install --git https://github.com/trumank/repak repak_cli --bin repak --locked
+
 
       - name: Extrair PAK, SIG e JSON dos ZIPs
         run: |
