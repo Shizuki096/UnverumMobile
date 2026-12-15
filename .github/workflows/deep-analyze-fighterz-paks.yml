@@ -28,7 +28,6 @@ jobs:
             --pattern '*.zip' \
             --dir mods
 
-      - 
       - name: Instalar leitor de Unreal PAK
         run: |
           cargo install --git https://github.com/trumank/repak repak_cli --bin repak --locked
