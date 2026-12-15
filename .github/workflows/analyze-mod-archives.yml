@@ -1,0 +1,130 @@
+name: Analyze FighterZ mod archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag containing the mod ZIPs"
+        required: true
+        default: "Analise-mods"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-mods:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download ZIP assets from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p mods
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir mods
+          echo "Downloaded archives:"
+          ls -lh mods
+          test "$(find mods -maxdepth 1 -type f -name '*.zip' | wc -l)" -ge 2
+
+      - name: Inspect ZIP structure and compare
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import zipfile
+          from collections import Counter
+          from pathlib import PurePosixPath
+
+          root = "mods"
+          archives = sorted(
+              os.path.join(root, name)
+              for name in os.listdir(root)
+              if name.lower().endswith(".zip")
+          )
+          report = ["# FighterZ mod archive analysis", ""]
+          all_entries = {}
+
+          for archive in archives:
+              name = os.path.basename(archive)
+              digest = hashlib.sha256()
+              with open(archive, "rb") as stream:
+                  for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                      digest.update(chunk)
+
+              with zipfile.ZipFile(archive) as zf:
+                  infos = [i for i in zf.infolist() if not i.is_dir()]
+                  entries = [i.filename for i in infos]
+                  all_entries[name] = set(entries)
+                  extensions = Counter(
+                      PurePosixPath(p).suffix.lower() or "[sem extensão]"
+                      for p in entries
+                  )
+                  report += [
+                      f"## {name}",
+                      "",
+                      f"- Tamanho do ZIP: {os.path.getsize(archive):,} bytes",
+                      f"- SHA-256: `{digest.hexdigest()}`",
+                      f"- Arquivos internos: {len(infos)}",
+                      "- Extensões: " + ", ".join(
+                          f"`{ext}`: {count}" for ext, count in extensions.most_common()
+                      ),
+                      "",
+                      "### Arquivos PAK/SIG",
+                      "",
+                  ]
+                  pak_sig = [p for p in entries if PurePosixPath(p).suffix.lower() in (".pak", ".sig")]
+                  report += [f"- `{p}`" for p in pak_sig] or ["- Nenhum arquivo PAK/SIG encontrado."]
+                  report += ["", "### Estrutura interna (até 300 arquivos)", ""]
+                  report += [f"- `{p}`" for p in entries[:300]]
+                  if len(entries) > 300:
+                      report.append(f"- ... mais {len(entries) - 300} arquivos omitidos")
+                  report.append("")
+
+          if len(all_entries) >= 2:
+              names = list(all_entries)
+              report += ["## Comparação entre os ZIPs", ""]
+              for i in range(len(names)):
+                  for j in range(i + 1, len(names)):
+                      a, b = names[i], names[j]
+                      common = all_entries[a] & all_entries[b]
+                      only_a = all_entries[a] - all_entries[b]
+                      only_b = all_entries[b] - all_entries[a]
+                      report += [
+                          f"### {a} × {b}",
+                          "",
+                          f"- Caminhos em comum: {len(common)}",
+                          f"- Exclusivos de {a}: {len(only_a)}",
+                          f"- Exclusivos de {b}: {len(only_b)}",
+                          "",
+                      ]
+                      for label, values in ((f"Exclusivos de {a}", sorted(only_a)),
+                                            (f"Exclusivos de {b}", sorted(only_b))):
+                          report += [f"#### {label}", ""]
+                          report += [f"- `{p}`" for p in values[:200]]
+                          if len(values) > 200:
+                              report.append(f"- ... mais {len(values) - 200} caminhos omitidos")
+                          report.append("")
+
+          report += [
+              "## Observação",
+              "",
+              "Este relatório examina apenas nomes, tamanhos e metadados da estrutura ZIP. "
+              "Ele não executa nem extrai os arquivos e, sozinho, não comprova compatibilidade "
+              "com o carregador do port Android/Shadow Hub.",
+              "",
+          ]
+          with open("mod-analysis.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(report))
+          print("\n".join(report))
+          PY
+
+      - name: Upload analysis report
+        uses: actions/upload-artifact@v6
+        with:
+          name: FighterZ-Mod-Analysis
+          path: mod-analysis.md
+          if-no-files-found: error
+          retention-days: 14
