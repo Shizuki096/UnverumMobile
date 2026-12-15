@@ -1,0 +1,167 @@
+name: Deep Analyze FighterZ PAKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag da release que contém os ZIPs dos mods"
+        required: true
+        default: "Analise-mods"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-paks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Baixar os ZIPs da release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir -p mods extracted reports
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.zip' \
+            --dir mods
+
+      - name: Instalar ferramenta de leitura de Unreal PAK
+        run: |
+          cargo install --git https://github.com/trumank/repak \
+            --package repak_cli --locked
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Extrair PAK, SIG e JSON dos ZIPs
+        run: |
+          python3 - <<'PY'
+          import os
+          import zipfile
+
+          os.makedirs("extracted", exist_ok=True)
+          for archive in sorted(os.listdir("mods")):
+              if not archive.lower().endswith(".zip"):
+                  continue
+              source = os.path.join("mods", archive)
+              target = os.path.join("extracted", os.path.splitext(archive)[0])
+              os.makedirs(target, exist_ok=True)
+              with zipfile.ZipFile(source) as z:
+                  for item in z.infolist():
+                      if item.is_dir():
+                          continue
+                      ext = os.path.splitext(item.filename)[1].lower()
+                      if ext not in (".pak", ".sig", ".json"):
+                          continue
+                      name = os.path.basename(item.filename)
+                      if not name:
+                          continue
+                      destination = os.path.join(target, name)
+                      with z.open(item) as src, open(destination, "wb") as dst:
+                          while True:
+                              chunk = src.read(1024 * 1024)
+                              if not chunk:
+                                  break
+                              dst.write(chunk)
+                      print(f"Extraído: {archive} -> {name}")
+          PY
+
+      - name: Listar conteúdo interno e comparar os PAKs
+        shell: bash
+        run: |
+          set +e
+          mkdir -p reports
+          : > reports/pak-analysis.md
+          echo "# Análise profunda dos PAKs FighterZ" >> reports/pak-analysis.md
+          echo >> reports/pak-analysis.md
+          echo "A análise lê o índice interno dos PAKs; não altera nem instala os mods." >> reports/pak-analysis.md
+          echo >> reports/pak-analysis.md
+
+          for pak in extracted/*/*.pak; do
+            [ -f "$pak" ] || continue
+            name="$(basename "$pak")"
+            safe="$(echo "$name" | tr -c 'A-Za-z0-9._-' '_')"
+            echo "## $name" >> reports/pak-analysis.md
+            echo >> reports/pak-analysis.md
+            echo '### Metadados' >> reports/pak-analysis.md
+            echo '```text' >> reports/pak-analysis.md
+            repak info "$pak" > "reports/${safe}.info.txt" 2>&1
+            cat "reports/${safe}.info.txt" >> reports/pak-analysis.md
+            echo '```' >> reports/pak-analysis.md
+            echo >> reports/pak-analysis.md
+            echo '### Caminhos internos' >> reports/pak-analysis.md
+            echo '```text' >> reports/pak-analysis.md
+            repak list "$pak" > "reports/${safe}.list.txt" 2> "reports/${safe}.list-errors.txt"
+            if [ -s "reports/${safe}.list.txt" ]; then
+              cat "reports/${safe}.list.txt" >> reports/pak-analysis.md
+            else
+              echo "Não foi possível listar os caminhos. Possível índice criptografado ou formato não suportado." >> reports/pak-analysis.md
+              cat "reports/${safe}.list-errors.txt" >> reports/pak-analysis.md
+            fi
+            echo '```' >> reports/pak-analysis.md
+            echo >> reports/pak-analysis.md
+            echo '### Hashes dos arquivos internos (se suportado)' >> reports/pak-analysis.md
+            echo '```text' >> reports/pak-analysis.md
+            repak hash-list "$pak" > "reports/${safe}.hashes.txt" 2>&1
+            if [ -s "reports/${safe}.hashes.txt" ]; then
+              cat "reports/${safe}.hashes.txt" >> reports/pak-analysis.md
+            else
+              echo "Nenhum hash retornado." >> reports/pak-analysis.md
+            fi
+            echo '```' >> reports/pak-analysis.md
+            echo >> reports/pak-analysis.md
+          done
+
+          python3 - <<'PY'
+          import glob, os
+          from pathlib import Path
+
+          report = Path("reports/pak-analysis.md")
+          names = {}
+          for listing in glob.glob("reports/*.list.txt"):
+              pak_name = os.path.basename(listing).replace(".list.txt", "")
+              with open(listing, encoding="utf-8", errors="replace") as f:
+                  paths = {line.strip().replace("\\", "/") for line in f if line.strip()}
+              names[pak_name] = paths
+
+          with report.open("a", encoding="utf-8") as out:
+              out.write("## Comparação de caminhos\n\n")
+              if len(names) < 2:
+                  out.write("Não foi possível comparar os dois PAKs: menos de dois índices foram lidos.\n\n")
+              else:
+                  keys = list(names)
+                  common = set.intersection(*(names[k] for k in keys))
+                  out.write(f"- Caminhos em comum: **{len(common)}**\n")
+                  for key, paths in names.items():
+                      out.write(f"- Arquivos exclusivos de `{key}`: **{len(paths-common)}**\n")
+                  out.write("\n### Caminhos com nomes relacionados a moveset/animação/personagem\n\n")
+                  terms = ("move", "skill", "attack", "combo", "anim", "character", "fighter", "gohan", "vegeta", "skeleton", "montage", "command")
+                  found = set()
+                  for paths in names.values():
+                      found.update(p for p in paths if any(t in p.lower() for t in terms))
+                  if found:
+                      for p in sorted(found):
+                          out.write(f"- `{p}`\n")
+                  else:
+                      out.write("Nenhum caminho com esses termos foi encontrado; isso não prova ausência de moveset.\n")
+                  out.write("\n")
+
+          # Add the user-provided Gohan text.json, if present.
+          for json_file in glob.glob("extracted/*/*.json"):
+              with open(json_file, encoding="utf-8", errors="replace") as f:
+                  content = f.read()
+              with report.open("a", encoding="utf-8") as out:
+                  out.write(f"## JSON: {os.path.basename(json_file)}\n\n```json\n{content}\n```\n\n")
+          PY
+
+          cat reports/pak-analysis.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar relatório completo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FighterZ-Deep-PAK-Analysis
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
